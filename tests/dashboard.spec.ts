@@ -1,0 +1,139 @@
+import { expect, test } from "@playwright/test";
+import { readFile } from "node:fs/promises";
+
+test("renders the reference snapshot and a real chart without browser errors", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto("/");
+  await expect(
+    page.getByRole("heading", { name: "席勒市盈率", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("img", { name: /共 443 个月度数据点/ }),
+  ).toBeVisible();
+  await expect(page.locator(".recharts-line-curve")).toHaveCount(4);
+  await page
+    .locator(".valuation-chart")
+    .hover({ position: { x: 300, y: 160 } });
+  await expect(page.locator(".chart-tooltip")).toBeVisible();
+  await expect(page.locator(".chart-tooltip")).toContainText("示意值");
+  expect(errors).toEqual([]);
+});
+
+test("all preset ranges filter the actual chart data", async ({ page }) => {
+  await page.goto("/");
+  const expectations = [
+    ["1年", "2025/11/05", 12],
+    ["5年", "2021/11/05", 60],
+    ["10年", "2016/11/05", 120],
+    ["20年", "2006/11/05", 240],
+    ["全部", "1990/01/01", 443],
+  ] as const;
+  for (const [range, date, count] of expectations) {
+    const button = page.getByRole("button", { name: range, exact: true });
+    await button.click();
+    await expect(button).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId("date-range")).toContainText(date);
+    await expect(
+      page.getByRole("img", { name: new RegExp(`共 ${count} 个月度数据点`) }),
+    ).toBeVisible();
+  }
+});
+
+test("custom date range validates order, minimum data, and applies a valid interval", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "自定义", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await page.getByLabel("开始日期").fill("2020-01-01");
+  await page.getByLabel("结束日期").fill("2019-01-01");
+  await page.getByRole("button", { name: "应用时间范围" }).click();
+  await expect(page.getByRole("alert")).toContainText(
+    "开始日期不能晚于结束日期",
+  );
+  await page.getByLabel("结束日期").fill("2020-01-05");
+  await page.getByRole("button", { name: "应用时间范围" }).click();
+  await expect(page.getByRole("alert")).toContainText("不足两个数据点");
+  await page.getByLabel("结束日期").fill("2022-12-01");
+  await page.getByRole("button", { name: "应用时间范围" }).click();
+  await expect(dialog).not.toBeVisible();
+  await expect(page.getByTestId("date-range")).toHaveText(
+    "2020/01/01 — 2022/12/01",
+  );
+  await expect(
+    page.getByRole("img", { name: /共 36 个月度数据点/ }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "自定义范围" }).click();
+  await page.getByLabel("开始日期").fill("2021-01-01");
+  await page.keyboard.press("Escape");
+  await expect(dialog).not.toBeVisible();
+  await expect(page.getByTestId("date-range")).toContainText("2020/01/01");
+});
+
+test("legend toggles lines and fullscreen preserves selected range", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const toggle = page.getByRole("button", { name: "十年均值", exact: true });
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await expect(page.locator(".recharts-line-curve")).toHaveCount(3);
+  await page.getByRole("button", { name: "5年", exact: true }).click();
+  await page.getByRole("button", { name: "放大图表" }).click();
+  await expect(page.getByRole("dialog")).toContainText(
+    "2021/11/05 — 2026/11/05",
+  );
+  await expect(
+    page.getByRole("dialog").locator(".recharts-line-curve"),
+  ).toHaveCount(3);
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "十年均值", exact: true })
+    .click();
+  await expect(
+    page.getByRole("dialog").locator(".recharts-line-curve"),
+  ).toHaveCount(4);
+  await page.keyboard.press("Escape");
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+});
+
+test("CSV exports only the selected interval and labels reconstruction data", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "1年", exact: true }).click();
+  const downloadPromise = page.waitForEvent("download");
+  await page.getByRole("button", { name: "导出数据" }).click();
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toContain("2025-11-05_2026-11-05");
+  const content = await readFile((await download.path())!, "utf8");
+  const rows = content.trim().split("\r\n");
+  expect(rows[0]).toContain("示意");
+  expect(rows).toHaveLength(13);
+  expect(rows[1]).toMatch(/^2025-12-01,/);
+  expect(rows.at(-1)).toMatch(/^2026-11-05,38.76,32.83,27.88,17.26$/);
+});
+
+test("mobile layout fits viewport and navigation and data disclosure work", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  await expect(
+    page.getByRole("heading", { name: "席勒市盈率", exact: true }),
+  ).toBeVisible();
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(390);
+  await page.getByRole("button", { name: "打开导航" }).click();
+  await page.getByRole("button", { name: "估值对照", exact: true }).click();
+  await expect(page.locator("#comparison")).toBeInViewport();
+  await expect(page.locator(".sidebar")).not.toHaveClass(/is-open/);
+  await page.getByRole("button", { name: "了解指标与数据" }).click();
+  await expect(page.getByRole("dialog")).toContainText("并非完整真实历史序列");
+  await page.getByRole("button", { name: "关闭弹窗" }).click();
+  await expect(page.getByRole("dialog")).not.toBeVisible();
+});
