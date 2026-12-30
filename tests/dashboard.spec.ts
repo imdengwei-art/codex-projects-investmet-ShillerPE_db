@@ -1,35 +1,39 @@
+import {chartData, SNAPSHOT_DATE} from "../src/data";
+const start = (n:number)=>chartData.at(-n)!.date;
+const label = (n:number)=>start(n).replaceAll("-", "/");
+const last = chartData.at(-1)!;
 import { expect, test } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 
-test("renders the reference snapshot and a real chart without browser errors", async ({
+test("renders the monthly snapshot and a real chart without browser errors", async ({
   page,
 }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.goto("/");
+  await page.goto("./");
   await expect(
     page.getByRole("heading", { name: "席勒市盈率", exact: true }),
   ).toBeVisible();
   await expect(
-    page.getByRole("img", { name: /共 443 个月度数据点/ }),
+    page.getByRole("img", { name: new RegExp(`共 ${chartData.length} 个月度数据点`) }),
   ).toBeVisible();
   await expect(page.locator(".recharts-line-curve")).toHaveCount(4);
   await page
     .locator(".valuation-chart")
     .hover({ position: { x: 300, y: 160 } });
   await expect(page.locator(".chart-tooltip")).toBeVisible();
-  await expect(page.locator(".chart-tooltip")).toContainText("示意值");
+  await expect(page.locator(".chart-tooltip")).toContainText("月度值");
   expect(errors).toEqual([]);
 });
 
 test("all preset ranges filter the actual chart data", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("./");
   const expectations = [
-    ["1年", "2025/11/05", 12],
-    ["5年", "2021/11/05", 60],
-    ["10年", "2016/11/05", 120],
-    ["20年", "2006/11/05", 240],
-    ["全部", "1990/01/01", 443],
+    ["1年", label(12), 12],
+    ["5年", label(60), 60],
+    ["10年", label(120), 120],
+    ["20年", label(240), 240],
+    ["全部", "1990/01/01", chartData.length],
   ] as const;
   for (const [range, date, count] of expectations) {
     const button = page.getByRole("button", { name: range, exact: true });
@@ -45,7 +49,7 @@ test("all preset ranges filter the actual chart data", async ({ page }) => {
 test("custom date range validates order, minimum data, and applies a valid interval", async ({
   page,
 }) => {
-  await page.goto("/");
+  await page.goto("./");
   await page.getByRole("button", { name: "自定义", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await page.getByLabel("开始日期").fill("2020-01-01");
@@ -76,7 +80,7 @@ test("custom date range validates order, minimum data, and applies a valid inter
 test("legend toggles lines and fullscreen preserves selected range", async ({
   page,
 }) => {
-  await page.goto("/");
+  await page.goto("./");
   const toggle = page.getByRole("button", { name: "十年均值", exact: true });
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-pressed", "false");
@@ -84,7 +88,7 @@ test("legend toggles lines and fullscreen preserves selected range", async ({
   await page.getByRole("button", { name: "5年", exact: true }).click();
   await page.getByRole("button", { name: "放大图表" }).click();
   await expect(page.getByRole("dialog")).toContainText(
-    "2021/11/05 — 2026/11/05",
+    `${label(60)} — ${label(1)}`,
   );
   await expect(
     page.getByRole("dialog").locator(".recharts-line-curve"),
@@ -100,28 +104,28 @@ test("legend toggles lines and fullscreen preserves selected range", async ({
   await expect(toggle).toHaveAttribute("aria-pressed", "true");
 });
 
-test("CSV exports only the selected interval and labels reconstruction data", async ({
+test("CSV exports only the selected interval and labels units", async ({
   page,
 }) => {
-  await page.goto("/");
+  await page.goto("./");
   await page.getByRole("button", { name: "1年", exact: true }).click();
   const downloadPromise = page.waitForEvent("download");
   await page.getByRole("button", { name: "导出数据" }).click();
   const download = await downloadPromise;
-  expect(download.suggestedFilename()).toContain("2025-11-05_2026-11-05");
+  expect(download.suggestedFilename()).toContain(`${start(12)}_${SNAPSHOT_DATE}`);
   const content = await readFile((await download.path())!, "utf8");
   const rows = content.trim().split("\r\n");
-  expect(rows[0]).toContain("示意");
+  expect(rows[0]).toContain("倍");
   expect(rows).toHaveLength(13);
-  expect(rows[1]).toMatch(/^2025-12-01,/);
-  expect(rows.at(-1)).toMatch(/^2026-11-05,38.76,32.83,27.88,17.26$/);
+  expect(rows[1]).toContain(start(12)+",");
+  expect(rows.at(-1)).toBe([last.date,last.pe,last.tenYear,last.twentyYear,last.historical].join(","));
 });
 
 test("mobile layout fits viewport and navigation and data disclosure work", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/");
+  await page.goto("./");
   await expect(
     page.getByRole("heading", { name: "席勒市盈率", exact: true }),
   ).toBeVisible();
@@ -133,7 +137,7 @@ test("mobile layout fits viewport and navigation and data disclosure work", asyn
   await expect(page.locator("#comparison")).toBeInViewport();
   await expect(page.locator(".sidebar")).not.toHaveClass(/is-open/);
   await page.getByRole("button", { name: "了解指标与数据" }).click();
-  await expect(page.getByRole("dialog")).toContainText("并非完整真实历史序列");
+  await expect(page.getByRole("dialog")).toContainText("Robert Shiller");
   await page.getByRole("button", { name: "关闭弹窗" }).click();
   await expect(page.getByRole("dialog")).not.toBeVisible();
 });

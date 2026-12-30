@@ -37,7 +37,7 @@ import {
   chartData,
   CURRENT_PE,
   distance,
-  metrics,
+  metrics, updated,
   series,
   SNAPSHOT_DATE,
   START_DATE,
@@ -47,13 +47,14 @@ import {
 import "@fontsource-variable/dm-sans";
 import "@fontsource-variable/noto-sans-sc";
 import "./styles.css";
-
 const ranges = ["1年", "5年", "10年", "20年", "全部"] as const;
 type Range = (typeof ranges)[number] | "自定义";
 type Modal = "dates" | "source" | "fullscreen" | null;
 const dateLabel = (date: string) => date.replaceAll("-", "/");
 const formatMonth = (date: string) => date.slice(0, 7).replace("-", "/");
-
+const now = new Date();
+const lag = (now.getUTCFullYear()-Number(SNAPSHOT_DATE.slice(0,4)))*12 + now.getUTCMonth()+1-Number(SNAPSHOT_DATE.slice(5,7));
+const statusText = lag > 2 ? "PE10 更新滞后，请检查数据源" : lag > 0 ? "PE10 已校验 · 本月待更新" : "PE10 已校验 · 最新月暂定";
 function App() {
   const [range, setRange] = useState<Range>("全部");
   const [dates, setDates] = useState({ start: START_DATE, end: SNAPSHOT_DATE });
@@ -71,14 +72,12 @@ function App() {
     (point) => point.date >= dates.start && point.date <= dates.end,
   );
   useEffect(() => () => clearTimeout(exportTimer.current), []);
-
   function selectRange(next: (typeof ranges)[number]) {
     setRange(next);
     const start =
-      next === "全部" ? START_DATE : `${2026 - parseInt(next)}-11-05`;
+      next === "全部" ? START_DATE : chartData.at(-12 * parseInt(next))!.date;
     setDates({ start, end: SNAPSHOT_DATE });
   }
-
   function toggleSeries(key: SeriesKey) {
     setHidden((previous) => {
       const next = new Set(previous);
@@ -87,7 +86,6 @@ function App() {
       return next;
     });
   }
-
   function applyDates(event: React.FormEvent) {
     event.preventDefault();
     if (
@@ -99,7 +97,7 @@ function App() {
       return;
     }
     if (draftDates.start < START_DATE || draftDates.end > SNAPSHOT_DATE) {
-      setDateError("请选择 1990/01/01 至 2026/11/05 之间的日期。");
+      setDateError(`请选择 1990/01/01 至 ${dateLabel(SNAPSHOT_DATE)} 之间的日期。`);
       return;
     }
     const matches = chartData.filter(
@@ -113,10 +111,9 @@ function App() {
     setRange("自定义");
     setModal(null);
   }
-
   function exportData() {
     const content =
-      "\uFEFF日期,席勒市盈率（示意）,十年均值（示意）,二十年均值（示意）,历史均值（示意）\r\n" +
+      "\uFEFF日期,席勒市盈率（倍）,十年均值（倍）,二十年均值（倍）,历史均值（倍）\r\n" +
       data
         .map((p) =>
           [p.date, p.pe, p.tenYear, p.twentyYear, p.historical].join(","),
@@ -127,14 +124,13 @@ function App() {
     );
     const anchor = document.createElement("a");
     anchor.href = url;
-    anchor.download = `Shiller-PE_示意数据_${dates.start}_${dates.end}.csv`;
+    anchor.download = `Shiller-PE_PE10_${dates.start}_${dates.end}.csv`;
     anchor.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     clearTimeout(exportTimer.current);
     setExported(true);
     exportTimer.current = setTimeout(() => setExported(false), 2500);
   }
-
   function navigate(id: string) {
     setActiveNav(id);
     setMobileNav(false);
@@ -142,13 +138,11 @@ function App() {
       .getElementById(id)
       ?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
-
   const openDates = () => {
     setDraftDates(dates);
     setDateError("");
     setModal("dates");
   };
-
   return (
     <div className="app-shell">
       {mobileNav && (
@@ -233,7 +227,6 @@ function App() {
           </div>
         </div>
       </aside>
-
       <div className="main-shell">
         <header className="topbar">
           <div className="breadcrumb">
@@ -257,7 +250,6 @@ function App() {
             <span className="avatar">V</span>
           </div>
         </header>
-
         <main>
           <section className="page-heading">
             <div>
@@ -274,7 +266,7 @@ function App() {
             <div className="heading-actions">
               <span className="snapshot-label">
                 <Clock3 size={14} />
-                参考快照 · {dateLabel(SNAPSHOT_DATE)}
+                数据截至 {formatMonth(SNAPSHOT_DATE)}
               </span>
               <button className="button export-button" onClick={exportData}>
                 {exported ? <Check size={16} /> : <ArrowDownToLine size={16} />}
@@ -282,7 +274,6 @@ function App() {
               </button>
             </div>
           </section>
-
           <section className="kpi-grid" aria-label="估值关键指标">
             <article className="kpi-card current-card">
               <div className="kpi-label">
@@ -293,13 +284,13 @@ function App() {
                 </span>
               </div>
               <div className="kpi-value">
-                38.76<span>倍</span>
+                {CURRENT_PE.toFixed(2)}<span>倍</span>
                 <Sparkline />
               </div>
               <div className="kpi-foot">
-                <span className="high-tag">估值偏高</span>
+                <span className="high-tag">{CURRENT_PE >= metrics[3].value ? "高于均值" : "低于均值"}</span>
                 <span>
-                  高于历史均值 <strong>124.57%</strong>
+                  较历史均值 <strong>{((CURRENT_PE / metrics[3].value - 1)*100).toFixed(2)}%</strong>
                 </span>
               </div>
             </article>
@@ -309,13 +300,13 @@ function App() {
                 历史最高值 <ArrowUpRight size={16} />
               </div>
               <div className="kpi-value">
-                44.20<span>倍</span>
+                {metrics[0].value.toFixed(2)}<span>倍</span>
               </div>
               <div className="kpi-foot">
-                <span className="muted">1999 年 12 月</span>
+                <span className="muted">{metrics[0].date}</span>
                 <span className="distance-tag">
                   <ArrowDown size={12} />
-                  距高点 14.04%
+                  距高点 {distance(metrics[0].value).toFixed(2)}%
                 </span>
               </div>
             </article>
@@ -325,11 +316,11 @@ function App() {
                 十年均值 <span className="period-tag">10Y</span>
               </div>
               <div className="kpi-value">
-                32.83<span>倍</span>
+                {metrics[1].value.toFixed(2)}<span>倍</span>
               </div>
               <div className="kpi-foot">
                 <span className="muted">长期估值参考</span>
-                <span className="negative">距当前 −15.30%</span>
+                <span className="negative">距当前 {distance(metrics[1].value).toFixed(2)}%</span>
               </div>
             </article>
             <article className="kpi-card">
@@ -338,15 +329,14 @@ function App() {
                 二十年均值 <span className="period-tag">20Y</span>
               </div>
               <div className="kpi-value">
-                27.88<span>倍</span>
+                {metrics[2].value.toFixed(2)}<span>倍</span>
               </div>
               <div className="kpi-foot">
                 <span className="muted">跨周期估值参考</span>
-                <span className="negative">距当前 −28.07%</span>
+                <span className="negative">距当前 {distance(metrics[2].value).toFixed(2)}%</span>
               </div>
             </article>
           </section>
-
           <div className="analysis-grid">
             <section id="chart" className="panel chart-panel">
               <div className="panel-header">
@@ -399,14 +389,13 @@ function App() {
               <div className="chart-note">
                 <Info size={13} />
                 <span>
-                  关键数值来自参考图，月度走势为重建示意。
+                  {statusText} · 更新于 {updated}（北京）
                   <button onClick={() => setModal("source")}>
                     数据说明 <ArrowUpRight size={11} />
                   </button>
                 </span>
               </div>
             </section>
-
             <section id="comparison" className="panel comparison-panel">
               <div className="panel-header">
                 <div>
@@ -423,7 +412,7 @@ function App() {
                   当前席勒市盈率
                 </span>
                 <strong>
-                  38.76<small>倍</small>
+                  {CURRENT_PE.toFixed(2)}<small>倍</small>
                 </strong>
               </div>
               <div className="comparison-column-label">
@@ -462,11 +451,11 @@ function App() {
                     <div className="metric-track">
                       <span
                         style={{
-                          width: `${(metric.value / 50) * 100}%`,
+                          width: `${(metric.value / Math.max(50, metrics[0].value)) * 100}%`,
                           background: metric.color,
                         }}
                       />
-                      <i style={{ left: `${(CURRENT_PE / 50) * 100}%` }} />
+                      <i style={{ left: `${(CURRENT_PE / Math.max(50, metrics[0].value)) * 100}%` }} />
                     </div>
                   </div>
                 ))}
@@ -477,7 +466,6 @@ function App() {
               </div>
             </section>
           </div>
-
           <section id="about" className="about-panel">
             <div className="about-icon">
               <CircleHelp size={21} />
@@ -507,7 +495,6 @@ function App() {
           </footer>
         </main>
       </div>
-
       {modal && (
         <Dialog
           title={
@@ -559,7 +546,7 @@ function App() {
               </div>
               <p className="date-available">
                 <Info size={13} />
-                可用范围：1990/01/01 — 2026/11/05（月度）
+                可用范围：1990/01/01 — {dateLabel(SNAPSHOT_DATE)}（月度）
               </p>
               {dateError && (
                 <p className="form-error" role="alert">
@@ -583,25 +570,20 @@ function App() {
             <div className="source-content">
               <span className="source-badge">
                 <Info size={14} />
-                参考图快照 · 非实时行情
+                月度 CAPE · 非实时行情
               </span>
               <h3>数据来源与口径</h3>
               <p>
-                本看板依据用户提供的图片制作。当前值 38.76、历史最高值
-                44.20、十年均值 32.83、二十年均值 27.88、历史均值
-                17.26，以及低点 24.82 / 13.32，均引用参考图 2026/11/05 的快照。
+                数据来自 datasets/s-and-p-500 整理的 Robert Shiller PE10（月度，倍）。月初日期仅标识月份，最新月可能为单日暂定值。
               </p>
-              <p>
-                <strong>
-                  图中的月度走势为确定性的插值重建示意，并非完整真实历史序列。
-                </strong>{" "}
-                均值线也依据参考图走势重建，没有使用真实盈利数据重新计算。切换时间范围只改变展示区间，不会重新计算快照指标。导出的
-                CSV 同样为示意数据。
+              <p>均值分别取最近 120、240 个月和 1881 年起全部有效月份。区间仅影响图表及 CSV。
+              </p>
+              <p>最近成功更新（北京时间）{updated}。{statusText}。失败时保留已校验版本，详见 GitHub Actions。
               </p>
               <h3>如何理解「距当前」？</h3>
               <p>
                 计算方式为（参考值 ÷ 当前值 − 1）×
-                100%。负数表示该参考值低于当前估值；正数表示高于当前估值。百分比按显示数值计算，可能与原图的四舍五入结果略有差异。
+                100%。负数表示该参考值低于当前估值；正数表示高于当前估值。百分比按显示数值计算。
               </p>
               <h3>关于 CAPE</h3>
               <p>
@@ -617,7 +599,7 @@ function App() {
             <>
               <p className="dialog-description">
                 {dateLabel(dates.start)} — {dateLabel(dates.end)} ·
-                参考图重建示意
+                Shiller PE10
               </p>
               <ValuationChart data={data} hidden={hidden} large />
               <ChartLegend hidden={hidden} toggle={toggleSeries} />
@@ -628,8 +610,10 @@ function App() {
     </div>
   );
 }
-
 function Sparkline() {
+  const values = chartData.slice(-24).map(p=>p.pe);
+  const min = Math.min(...values);
+  const line = "M"+values.map((v,i)=>[i*100/23,40-36*(v-min)/(Math.max(...values)-min || 1)].join(" ")).join(" L");
   return (
     <svg className="sparkline" viewBox="0 0 100 44" aria-hidden="true">
       <defs>
@@ -639,11 +623,11 @@ function Sparkline() {
         </linearGradient>
       </defs>
       <path
-        d="M1 35 9 31 16 33 23 24 31 28 40 17 47 23 55 15 61 19 68 9 75 14 83 5 90 8 98 3V44H1Z"
+        d={line+" V44H0Z"}
         fill="url(#spark-fill)"
       />
       <path
-        d="M1 35 9 31 16 33 23 24 31 28 40 17 47 23 55 15 61 19 68 9 75 14 83 5 90 8 98 3"
+        d={line}
         fill="none"
         stroke="#0a977b"
         strokeWidth="2"
@@ -653,7 +637,6 @@ function Sparkline() {
     </svg>
   );
 }
-
 function ChartLegend({
   hidden,
   toggle,
@@ -682,7 +665,6 @@ function ChartLegend({
     </div>
   );
 }
-
 function ValuationChart({
   data,
   hidden,
@@ -700,19 +682,12 @@ function ValuationChart({
           (t) => t >= data[0].timestamp && t <= data[data.length - 1].timestamp,
         )
     : undefined;
-  const annotations = [
-    { date: "1999-12-01", value: 44.2, label: "44.20" },
-    { date: "2009-03-01", value: 13.32, label: "13.32" },
-    { date: "2016-02-01", value: 24, label: "24.00" },
-    { date: "2020-03-01", value: 24.82, label: "24.82" },
-    { date: "2021-11-01", value: 38.58, label: "38.58" },
-    { date: "2026-08-01", value: 40.99, label: "40.99" },
-  ];
+  const annotations = chartData.filter(p => ["1999-12-01","2009-03-01","2016-02-01","2020-03-01","2021-11-01","2026-08-01"].includes(p.date)).map(({date,pe})=>({date,value:pe,label:pe.toFixed(2)}));
   return (
     <div
       className={`valuation-chart ${large ? "large-chart" : ""}`}
       role="img"
-      aria-label={`席勒市盈率示意走势图，共 ${data.length} 个月度数据点`}
+      aria-label={`席勒市盈率走势图，共 ${data.length} 个月度数据点`}
     >
       <ResponsiveContainer width="100%" height="100%" minWidth={0}>
         <ComposedChart
@@ -756,14 +731,14 @@ function ValuationChart({
             cursor={{ stroke: "#a8adbd", strokeDasharray: "4 4" }}
           />
           {!hidden.has("tenLow") &&
-            data[data.length - 1].timestamp >= Date.parse("2020-03-01") && (
+            data[data.length - 1].timestamp >= Date.parse(chartData.at(-120)!.date) && (
               <ReferenceLine
                 segment={[
                   {
-                    x: Math.max(data[0].timestamp, Date.parse("2020-03-01")),
-                    y: 24.82,
+                    x: Math.max(data[0].timestamp, Date.parse(chartData.at(-120)!.date)),
+                    y: metrics[4].value,
                   },
-                  { x: data[data.length - 1].timestamp, y: 24.82 },
+                  { x: data[data.length - 1].timestamp, y: metrics[4].value },
                 ]}
                 stroke="#c58b50"
                 strokeOpacity={0.6}
@@ -771,14 +746,14 @@ function ValuationChart({
               />
             )}
           {!hidden.has("twentyLow") &&
-            data[data.length - 1].timestamp >= Date.parse("2009-03-01") && (
+            data[data.length - 1].timestamp >= Date.parse(chartData.at(-240)!.date) && (
               <ReferenceLine
                 segment={[
                   {
-                    x: Math.max(data[0].timestamp, Date.parse("2009-03-01")),
-                    y: 13.32,
+                    x: Math.max(data[0].timestamp, Date.parse(chartData.at(-240)!.date)),
+                    y: metrics[5].value,
                   },
-                  { x: data[data.length - 1].timestamp, y: 13.32 },
+                  { x: data[data.length - 1].timestamp, y: metrics[5].value },
                 ]}
                 stroke="#6c9d88"
                 strokeOpacity={0.65}
@@ -832,7 +807,6 @@ function ValuationChart({
     </div>
   );
 }
-
 function ChartTooltip({
   active,
   payload,
@@ -851,7 +825,7 @@ function ChartTooltip({
     <div className="chart-tooltip">
       <div>
         {formatMonth(payload[0].payload.date)}
-        <span>示意值</span>
+        <span>月度值</span>
       </div>
       {payload.map((p) => (
         <p key={p.dataKey}>
@@ -865,7 +839,6 @@ function ChartTooltip({
     </div>
   );
 }
-
 function Dialog({
   title,
   onClose,
@@ -942,7 +915,6 @@ function Dialog({
     </div>
   );
 }
-
 createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <App />
