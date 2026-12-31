@@ -1,6 +1,8 @@
 # 发布与恢复
 
-沿用 private 仓库 main 和 README 的项目网址。检查 Settings → Pages 是否已选 GitHub Actions、当前计划是否支持私有仓库 Pages，确认访问范围。不要为部署自行升级、转公开或扩大授权。检查 Actions 配额、分支保护是否允许默认令牌普通推送。私库运行分钟、存储和 Pages 取决于套餐。定时任务要求工作流在默认分支且 Actions 已启用。
+发布源为公开仓库 imdengwei-art/codex-projects-investmet-ShillerPE_db 的 main，使用 README 中的原定网址。Settings → Pages → Build and deployment → Source 选择 GitHub Actions。确认默认分支的工作流已启用，分支规则允许默认令牌普通推送。公开仓库连续 60 天没有活动时 GitHub 可能暂停定时任务，可在 Actions 中选择工作流并点击 Enable workflow。定时触发可能因排队而延迟。
+
+历史备份保留在私有仓库，其工作流已停用。不要公开备份、合并旧历史或推送旧引用。开发时从公开仓库重新克隆，使用 GitHub Settings → Emails 提供的 noreply 地址设置仓库级 user.email。发布前检查作者和提交者邮箱，避免泄露个人地址。
 
 工作流共用 github-pages 并发组，GitHub 可能用较新等待任务替换较旧等待任务。校验、构建、Playwright 通过后上传 dist，独立写入任务只提交 src/cape.json，默认令牌推送不会再次触发 push。非快进冲突退出，重新从最新 main 执行。部署前检查 main SHA，Pages 使用 OIDC。发布后针对返回网址复跑图表、CSV、筛选及移动端测试，失败等待 30 秒重试。访问受限、缓存未刷新或 Pages 未配置均可能失败。检查 Summary 和失败步骤。发布前失败不影响旧站，发布后测试失败需要人工回滚。
 
