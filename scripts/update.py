@@ -21,7 +21,7 @@ def fetch(urls=URLS):
     for url in urls:
         response = subprocess.run([
             "curl", "-fsS", "--retry", "2", "--retry-all-errors", "--max-time", "30",
-            "-H", "Accept: application/vnd.github.raw+json", url
+            "-A", "Mozilla/5.0", "-H", "Accept: application/vnd.github.raw+json", url
         ], capture_output=True, text=True)
         if not response.returncode:
             return response.stdout, url
@@ -90,10 +90,15 @@ def main():
     raw, url = fetch()
     rows, changes = compare(raw, old, now)
     prices, channel = fetch(daily.URLS)
-    days, revised = daily.estimate(raw, json.loads(prices), now, history)
+    archive = json.loads(prices)
+    sessions = os.environ.get("NYSE_SESSIONS", "").split(",") if os.getenv("NYSE_SESSIONS") else []
+    extra = daily.complete_sessions(archive, sessions, fetch)
+    if extra:
+        report(f"同源补取 ^GSPC 收盘价至 {sessions[-1]}")
+    days, revised = daily.estimate(raw, archive, now, history)
     if days != history:
         tmp = daily.FILE.with_suffix(".tmp")
-        tmp.write_text(json.dumps(dict(updated=now.isoformat(timespec="seconds"), source=channel, rows=days)).replace("], [", "],\n[") + "\n")
+        tmp.write_text(json.dumps(dict(updated=now.isoformat(timespec="seconds"), source=extra or channel, rows=days)).replace("], [", "],\n[") + "\n")
         tmp.replace(daily.FILE)
     report(f"日度估算截至 {days[-1][0]} · 新增 {len(days)-len(history)} · 修正 {revised}")
     added = len(rows) - len(old)

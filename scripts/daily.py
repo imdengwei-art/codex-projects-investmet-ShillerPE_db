@@ -52,3 +52,34 @@ def estimate(raw, archive, now, old):
     if changed > 1500:
         raise ValueError("日度批量修订需人工核对")
     return rows, changed
+
+
+def complete_sessions(archive, sessions, fetch):
+    """Fill an archive lag using the same index, checking the overlap first."""
+    from zoneinfo import ZoneInfo
+
+    meta = archive["metadata"]
+    last = meta["last"]
+    if not sessions or last >= sessions[-1]:
+        return False
+    if last not in sessions or archive["points"][-1]["date"] != last:
+        raise ValueError("归档末日不在近期交易日内")
+    zone = ZoneInfo("America/New_York")
+    start = dt.datetime.fromisoformat(last).replace(tzinfo=zone)
+    stop = dt.datetime.fromisoformat(sessions[-1]).replace(tzinfo=zone) + dt.timedelta(days=1)
+    query = f"period1={int(start.timestamp())}&period2={int(stop.timestamp())}&interval=1d"
+    raw, url = fetch([f"https://query{i}.finance.yahoo.com/v8/finance/chart/%5EGSPC?{query}"
+                      for i in (1, 2)])
+    data = json.loads(raw)["chart"]["result"][0]
+    if data["meta"]["symbol"] != "^GSPC" or data["meta"]["exchangeTimezoneName"] != zone.key:
+        raise ValueError("增量行情标的或时区不符")
+    closes = data["indicators"]["quote"][0]["close"]
+    days = [dt.datetime.fromtimestamp(t, zone).date().isoformat() for t in data["timestamp"]]
+    if days != sessions[sessions.index(last):] or len(days) != len(closes):
+        raise ValueError("日线尚未覆盖目标交易日或存在缺口")
+    if not abs(closes[0] - archive["points"][-1]["value"]) <= .01:
+        raise ValueError("标普 500 重叠收盘点位不一致")
+    archive["points"].extend({"date": day, "value": close}
+                             for day, close in zip(days[1:], closes[1:]))
+    meta["last"] = days[-1]
+    return url

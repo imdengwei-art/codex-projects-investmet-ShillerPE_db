@@ -1,8 +1,13 @@
 name: Deploy dashboard to GitHub Pages
 on:
   schedule:
-    - cron: '30 0 * * 6'
+    - cron: '0 1 * * *'
   workflow_dispatch:
+    inputs:
+      check_session:
+        description: 按定时规则检查前一天是否交易（取消勾选可手动补跑）
+        type: boolean
+        default: true
   push:
     branches: [main]
 
@@ -13,8 +18,39 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build:
+  calendar:
     if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      proceed: ${{ steps.market.outputs.proceed }}
+      sessions: ${{ steps.market.outputs.sessions }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        if: github.event_name != 'push'
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: scripts/requirements-calendar.txt
+      - id: market
+        env:
+          CHECK_SESSION: ${{ github.event_name == 'schedule' || inputs.check_session }}
+        run: |
+          set -eo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            echo "proceed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          python -m pip install -r scripts/requirements-calendar.txt
+          python scripts/check_calendar.py
+          python scripts/market_day.py | tee -a "$GITHUB_STEP_SUMMARY"
+
+  build:
+    needs: calendar
+    if: needs.calendar.outputs.proceed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     outputs:
@@ -29,6 +65,8 @@ jobs:
           python3 -m unittest discover -s scripts
       - name: Refresh PE10
         if: github.event_name != 'push'
+        env:
+          NYSE_SESSIONS: ${{ needs.calendar.outputs.sessions }}
         run: python3 scripts/update.py
       - id: delta
         run: |
@@ -129,7 +167,7 @@ jobs:
 
   report:
     name: 看板链接与更新结果
-    needs: [build, save, deploy]
+    needs: [calendar, build, save, deploy]
     if: always() && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 3
@@ -137,6 +175,8 @@ jobs:
     steps:
       - name: 写入任务摘要
         env:
+          CALENDAR: ${{ needs.calendar.result }}
+          PROCEED: ${{ needs.calendar.outputs.proceed }}
           BUILD: ${{ needs.build.result }}
           SAVE: ${{ needs.save.result }}
           DEPLOY: ${{ needs.deploy.result }}
@@ -144,8 +184,12 @@ jobs:
         run: |
           dashboard="https://$GITHUB_REPOSITORY_OWNER.github.io/${GITHUB_REPOSITORY#*/}/"
           run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
-          if [[ "$BUILD $SAVE $DEPLOY" == *cancelled* ]]; then
+          if [[ "$CALENDAR $BUILD $SAVE $DEPLOY" == *cancelled* ]]; then
             result="任务已取消"
+          elif [[ "$CALENDAR" != success ]]; then
+            result="交易日历检查失败，未更新"
+          elif [[ "$PROCEED" == false ]]; then
+            result="前一天美股休市，已跳过更新和发布"
           elif [[ "$BUILD" != success ]]; then
             result="数据检查或构建失败"
           elif [[ "$SAVE" == failure ]]; then
