@@ -34,13 +34,13 @@ import {
   YAxis,
 } from "recharts";
 import {
-  chartData,
+  chartData, dailyData, dailyUpdated,
   CURRENT_PE,
   distance,
   metrics, updated,
   series,
   SNAPSHOT_DATE,
-  START_DATE,
+
   type DataPoint,
   type SeriesKey,
 } from "./data";
@@ -54,10 +54,29 @@ const dateLabel = (date: string) => date.replaceAll("-", "/");
 const formatMonth = (date: string) => date.slice(0, 7).replace("-", "/");
 const now = new Date();
 const lag = (now.getUTCFullYear()-Number(SNAPSHOT_DATE.slice(0,4)))*12 + now.getUTCMonth()+1-Number(SNAPSHOT_DATE.slice(5,7));
+const dailyStatus = now.getTime() - dailyData.at(-1)!.timestamp > 14 * 86400000
+  ? "日度行情更新滞后"
+  : dailyData.at(-1)!.date.slice(0,7) > SNAPSHOT_DATE.slice(0,7)
+    ? "暂用最近月盈利基准" : "交易日收盘估算";
 const statusText = lag > 2 ? "PE10 更新滞后，请检查数据源" : lag > 0 ? "PE10 已校验 · 本月待更新" : "PE10 已校验 · 最新月暂定";
+type Frequency = "日度" | "月度";
+function bounds(frequency: Frequency, range: Range) {
+  const daily = frequency === "日度";
+  const points = daily ? dailyData : chartData;
+  const end = points.at(-1)!.date;
+  if (range === "全部" || range === "自定义") return {start: points[0].date, end};
+  const years = parseInt(range);
+  if (!daily) return {start: chartData.at(-12 * years)!.date, end};
+  const cutoff = String(Number(end.slice(0,4)) - years) + end.slice(4);
+  return {start: points.find(p => p.date > cutoff)!.date, end};
+}
 function App() {
+  const [frequency, setFrequency] = useState<Frequency>("日度");
+  const daily = frequency === "日度";
+  const points = daily ? dailyData : chartData;
+  const available = bounds(frequency, "全部");
   const [range, setRange] = useState<Range>("全部");
-  const [dates, setDates] = useState({ start: START_DATE, end: SNAPSHOT_DATE });
+  const [dates, setDates] = useState(() => bounds("日度", "全部"));
   const [draftDates, setDraftDates] = useState(dates);
   const [dateError, setDateError] = useState("");
   const [modal, setModal] = useState<Modal>(null);
@@ -68,15 +87,31 @@ function App() {
   const exportTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined,
   );
-  const data = chartData.filter(
+  const data = React.useMemo(() => points.filter(
     (point) => point.date >= dates.start && point.date <= dates.end,
-  );
+  ), [points, dates]);
   useEffect(() => () => clearTimeout(exportTimer.current), []);
   function selectRange(next: (typeof ranges)[number]) {
     setRange(next);
-    const start =
-      next === "全部" ? START_DATE : chartData.at(-12 * parseInt(next))!.date;
-    setDates({ start, end: SNAPSHOT_DATE });
+    setDates(bounds(frequency, next));
+  }
+  function switchFrequency(next: Frequency) {
+    if (next === frequency) return;
+    setFrequency(next);
+    setExported(false);
+    if (range === "自定义") {
+      const candidates = next === "日度" ? dailyData : chartData;
+      const selected = candidates.filter(p => p.date >= dates.start && p.date <= dates.end);
+      if (selected.length >= 2) {
+        setDates({
+          start: dates.start < candidates[0].date ? candidates[0].date : dates.start,
+          end: dates.end > candidates.at(-1)!.date ? candidates.at(-1)!.date : dates.end
+        });
+        return;
+      }
+      setRange("全部");
+    }
+    setDates(bounds(next, range));
   }
   function toggleSeries(key: SeriesKey) {
     setHidden((previous) => {
@@ -96,11 +131,11 @@ function App() {
       setDateError("开始日期不能晚于结束日期。");
       return;
     }
-    if (draftDates.start < START_DATE || draftDates.end > SNAPSHOT_DATE) {
-      setDateError(`请选择 1990/01/01 至 ${dateLabel(SNAPSHOT_DATE)} 之间的日期。`);
+    if (draftDates.start < available.start || draftDates.end > available.end) {
+      setDateError(`请选择 ${dateLabel(available.start)} 至 ${dateLabel(available.end)} 之间的日期。`);
       return;
     }
-    const matches = chartData.filter(
+    const matches = points.filter(
       (p) => p.date >= draftDates.start && p.date <= draftDates.end,
     );
     if (matches.length < 2) {
@@ -113,7 +148,7 @@ function App() {
   }
   function exportData() {
     const content =
-      "\uFEFF日期,席勒市盈率（倍）,十年均值（倍）,二十年均值（倍）,历史均值（倍）\r\n" +
+      `\uFEFF日期,席勒市盈率${daily ? "日度估算" : "月度"}（倍）,十年月均值（倍）,二十年月均值（倍）,历史月均值（倍）\r\n` +
       data
         .map((p) =>
           [p.date, p.pe, p.tenYear, p.twentyYear, p.historical].join(","),
@@ -124,7 +159,7 @@ function App() {
     );
     const anchor = document.createElement("a");
     anchor.href = url;
-    anchor.download = `Shiller-PE_PE10_${dates.start}_${dates.end}.csv`;
+    anchor.download = `Shiller-PE_${daily ? "daily-estimate" : "monthly"}_${dates.start}_${dates.end}.csv`;
     anchor.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     clearTimeout(exportTimer.current);
@@ -266,7 +301,7 @@ function App() {
             <div className="heading-actions">
               <span className="snapshot-label">
                 <Clock3 size={14} />
-                数据截至 {formatMonth(SNAPSHOT_DATE)}
+                月度快照 {formatMonth(SNAPSHOT_DATE)}
               </span>
               <button className="button export-button" onClick={exportData}>
                 {exported ? <Check size={16} /> : <ArrowDownToLine size={16} />}
@@ -277,7 +312,7 @@ function App() {
           <section className="kpi-grid" aria-label="估值关键指标">
             <article className="kpi-card current-card">
               <div className="kpi-label">
-                当前席勒市盈率{" "}
+                月度席勒市盈率{" "}
                 <span className="status-pill">
                   <span />
                   参考值
@@ -344,7 +379,14 @@ function App() {
                   <h2>
                     历史估值走势 <span className="live-dot" />
                   </h2>
-                  <p>标普 500 指数 · 经周期调整的市盈率</p>
+                  <p>{daily ? "标普 500 · 日度估算，参考线按月计算" : "标普 500 · 月度 CAPE"}</p>
+                </div>
+                <div className="range-tabs frequency-tabs" role="group" aria-label="数据频率">
+                  {(["日度", "月度"] as const).map(item => (
+                    <button key={item} aria-pressed={frequency === item}
+                      className={frequency === item ? "selected" : ""}
+                      onClick={() => switchFrequency(item)}>{item}</button>
+                  ))}
                 </div>
                 <button
                   className="icon-button expand-button"
@@ -378,18 +420,18 @@ function App() {
                 </button>
               </div>
               <div className="chart-meta">
-                <span>市盈率 / 倍</span>
+                <span>{daily ? "日度估算" : "月度原值"} · {data.at(-1)!.pe.toFixed(2)} 倍</span>
                 <span data-testid="date-range">
                   {dateLabel(dates.start)} <span className="date-dash">—</span>{" "}
                   {dateLabel(dates.end)}
                 </span>
               </div>
-              <ValuationChart data={data} hidden={hidden} />
+              <ValuationChart daily={daily} data={data} hidden={hidden} />
               <ChartLegend hidden={hidden} toggle={toggleSeries} />
               <div className="chart-note">
                 <Info size={13} />
                 <span>
-                  {statusText} · 更新于 {updated}（北京）
+                  {daily ? dailyStatus : statusText} · 更新于 {daily ? dailyUpdated : updated}（北京）
                   <button onClick={() => setModal("source")}>
                     数据说明 <ArrowUpRight size={11} />
                   </button>
@@ -409,7 +451,7 @@ function App() {
               <div className="comparison-current">
                 <span>
                   <span className="small-dot purple" />
-                  当前席勒市盈率
+                  月度席勒市盈率
                 </span>
                 <strong>
                   {CURRENT_PE.toFixed(2)}<small>倍</small>
@@ -519,8 +561,8 @@ function App() {
                     autoFocus
                     type="date"
                     aria-label="开始日期"
-                    min={START_DATE}
-                    max={SNAPSHOT_DATE}
+                    min={available.start}
+                    max={available.end}
                     value={draftDates.start}
                     onChange={(e) =>
                       setDraftDates({ ...draftDates, start: e.target.value })
@@ -534,8 +576,8 @@ function App() {
                   <input
                     type="date"
                     aria-label="结束日期"
-                    min={START_DATE}
-                    max={SNAPSHOT_DATE}
+                    min={available.start}
+                    max={available.end}
                     value={draftDates.end}
                     onChange={(e) =>
                       setDraftDates({ ...draftDates, end: e.target.value })
@@ -546,7 +588,7 @@ function App() {
               </div>
               <p className="date-available">
                 <Info size={13} />
-                可用范围：1990/01/01 — {dateLabel(SNAPSHOT_DATE)}（月度）
+                可用范围：{dateLabel(available.start)} — {dateLabel(available.end)}（{frequency}）
               </p>
               {dateError && (
                 <p className="form-error" role="alert">
@@ -570,9 +612,11 @@ function App() {
             <div className="source-content">
               <span className="source-badge">
                 <Info size={14} />
-                月度 CAPE · 非实时行情
+                日度估算 / 月度 CAPE · 非实时行情
               </span>
               <h3>数据来源与口径</h3>
+              <p>日度估算 = 标普 500 当日收盘价 × 当月 CAPE ÷ Shiller 当月指数价格。收盘价来自公开回撤看板的 Yahoo Finance ^GSPC 日线。新月份尚未发布时沿用最近月的盈利基准。日度值可能随月报修订，不是官方日度数据。</p>
+              <p>频率影响走势图与 CSV。顶部快照、估值对照、均值与低点参考线均按月计算。</p>
               <p>
                 数据来自 datasets/s-and-p-500 整理的 Robert Shiller PE10（月度，倍）。月初日期仅标识月份，最新月可能为单日暂定值。
               </p>
@@ -599,9 +643,9 @@ function App() {
             <>
               <p className="dialog-description">
                 {dateLabel(dates.start)} — {dateLabel(dates.end)} ·
-                Shiller PE10
+                {daily ? "日度估算" : "月度 CAPE"}
               </p>
-              <ValuationChart data={data} hidden={hidden} large />
+              <ValuationChart daily={daily} data={data} hidden={hidden} large />
               <ChartLegend hidden={hidden} toggle={toggleSeries} />
             </>
           )}
@@ -666,28 +710,31 @@ function ChartLegend({
   );
 }
 function ValuationChart({
+  daily,
   data,
   hidden,
   large = false,
 }: {
+  daily: boolean;
   data: DataPoint[];
   hidden: Set<SeriesKey>;
   large?: boolean;
 }) {
-  const all = data.length > 250;
+  const span = (data.at(-1)!.timestamp - data[0].timestamp) / 86400000;
+  const all = span > 365 * 5;
   const ticks = all
-    ? [1990, 1995, 2000, 2005, 2010, 2015, 2020, 2026]
+    ? Array.from({length: Number(data.at(-1)!.date.slice(0,4))-1989}, (_,i)=>1990+i)
         .map((y) => Date.UTC(y, 0, 1))
         .filter(
           (t) => t >= data[0].timestamp && t <= data[data.length - 1].timestamp,
         )
     : undefined;
-  const annotations = chartData.filter(p => ["1999-12-01","2009-03-01","2016-02-01","2020-03-01","2021-11-01","2026-08-01"].includes(p.date)).map(({date,pe})=>({date,value:pe,label:pe.toFixed(2)}));
+  const annotations = daily ? [] : chartData.filter(p => ["1999-12-01","2009-03-01","2016-02-01","2020-03-01","2021-11-01","2026-08-01"].includes(p.date)).map(({date,pe})=>({date,value:pe,label:pe.toFixed(2)}));
   return (
     <div
       className={`valuation-chart ${large ? "large-chart" : ""}`}
       role="img"
-      aria-label={`席勒市盈率走势图，共 ${data.length} 个月度数据点`}
+      aria-label={`席勒市盈率走势图，共 ${data.length} 个${daily ? "日度" : "月度"}数据点`}
     >
       <ResponsiveContainer width="100%" height="100%" minWidth={0}>
         <ComposedChart
@@ -710,6 +757,7 @@ function ValuationChart({
             minTickGap={35}
             tickFormatter={(value: number) => {
               const date = new Date(value);
+              if (daily && span < 95) return date.toISOString().slice(5,10).replace("-", "/");
               return all
                 ? String(date.getUTCFullYear())
                 : `${date.getUTCFullYear()}/${String(date.getUTCMonth() + 1).padStart(2, "0")}`;
@@ -727,7 +775,7 @@ function ValuationChart({
             tick={{ fill: "#969ba9", fontSize: 11 }}
           />
           <Tooltip
-            content={<ChartTooltip />}
+            content={<ChartTooltip daily={daily} />}
             cursor={{ stroke: "#a8adbd", strokeDasharray: "4 4" }}
           />
           {!hidden.has("tenLow") &&
@@ -808,9 +856,11 @@ function ValuationChart({
   );
 }
 function ChartTooltip({
+  daily,
   active,
   payload,
 }: {
+  daily: boolean;
   active?: boolean;
   payload?: ReadonlyArray<{
     payload?: DataPoint;
@@ -824,8 +874,8 @@ function ChartTooltip({
   return (
     <div className="chart-tooltip">
       <div>
-        {formatMonth(payload[0].payload.date)}
-        <span>月度值</span>
+        {(daily ? dateLabel : formatMonth)(payload[0].payload.date)}
+        <span>{daily ? "日度估算" : "月度值"}</span>
       </div>
       {payload.map((p) => (
         <p key={p.dataKey}>

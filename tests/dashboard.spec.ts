@@ -1,4 +1,4 @@
-import {chartData, SNAPSHOT_DATE} from "../src/data";
+import {chartData, dailyData, SNAPSHOT_DATE} from "../src/data";
 const start = (n:number)=>chartData.at(-n)!.date;
 const label = (n:number)=>start(n).replaceAll("-", "/");
 const last = chartData.at(-1)!;
@@ -11,6 +11,7 @@ test("renders the monthly snapshot and a real chart without browser errors", asy
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto("./");
+  await page.getByRole("button", { name: "月度", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "席勒市盈率", exact: true }),
   ).toBeVisible();
@@ -28,6 +29,7 @@ test("renders the monthly snapshot and a real chart without browser errors", asy
 
 test("all preset ranges filter the actual chart data", async ({ page }) => {
   await page.goto("./");
+  await page.getByRole("button", { name: "月度", exact: true }).click();
   const expectations = [
     ["1年", label(12), 12],
     ["5年", label(60), 60],
@@ -50,6 +52,7 @@ test("custom date range validates order, minimum data, and applies a valid inter
   page,
 }) => {
   await page.goto("./");
+  await page.getByRole("button", { name: "月度", exact: true }).click();
   await page.getByRole("button", { name: "自定义", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await page.getByLabel("开始日期").fill("2020-01-01");
@@ -81,6 +84,7 @@ test("legend toggles lines and fullscreen preserves selected range", async ({
   page,
 }) => {
   await page.goto("./");
+  await page.getByRole("button", { name: "月度", exact: true }).click();
   const toggle = page.getByRole("button", { name: "十年均值", exact: true });
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-pressed", "false");
@@ -108,6 +112,7 @@ test("CSV exports only the selected interval and labels units", async ({
   page,
 }) => {
   await page.goto("./");
+  await page.getByRole("button", { name: "月度", exact: true }).click();
   await page.getByRole("button", { name: "1年", exact: true }).click();
   const downloadPromise = page.waitForEvent("download");
   await page.getByRole("button", { name: "导出数据" }).click();
@@ -126,6 +131,7 @@ test("mobile layout fits viewport and navigation and data disclosure work", asyn
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("./");
+  await page.getByRole("button", { name: "月度", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "席勒市盈率", exact: true }),
   ).toBeVisible();
@@ -140,4 +146,29 @@ test("mobile layout fits viewport and navigation and data disclosure work", asyn
   await expect(page.getByRole("dialog")).toContainText("Robert Shiller");
   await page.getByRole("button", { name: "关闭弹窗" }).click();
   await expect(page.getByRole("dialog")).not.toBeVisible();
+});
+
+test("daily estimates are default and follow range, export and frequency changes", async ({page}) => {
+  await page.goto("./");
+  const daily = page.getByRole("button", {name:"日度", exact:true});
+  await page.locator(".valuation-chart").hover({position:{x:300,y:160}});
+  await expect(page.locator(".chart-tooltip")).toContainText("日度估算");
+  await expect(daily).toHaveAttribute("aria-pressed","true");
+  await expect(page.getByRole("img",{name:new RegExp(`共 ${dailyData.length} 个日度数据点`)})).toBeVisible();
+  await page.getByRole("button",{name:"1年",exact:true}).click();
+  const end = dailyData.at(-1)!;
+  const file = page.waitForEvent("download");
+  await page.getByRole("button",{name:"导出数据"}).click();
+  const csv = await readFile((await (await file).path())!, "utf8");
+  expect(csv).toContain("日度估算");
+  expect(csv.trim().split("\r\n").at(-1)).toBe([end.date,end.pe,end.tenYear,end.twentyYear,end.historical].join(","));
+  expect(csv.split("\r\n").length).toBeGreaterThan(230);
+  await page.getByRole("button",{name:"月度",exact:true}).click();
+  await expect(page.getByRole("img",{name:/共 12 个月度数据点/})).toBeVisible();
+  await daily.click();
+  await page.getByRole("button",{name:"自定义",exact:true}).click();
+  await page.getByLabel("开始日期").fill("2020-01-01");
+  await page.getByLabel("结束日期").fill("2020-01-05");
+  await page.getByRole("button",{name:"应用时间范围"}).click();
+  await expect(page.getByRole("img",{name:/共 2 个日度数据点/})).toBeVisible();
 });

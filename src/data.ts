@@ -84,3 +84,11 @@ export type SeriesKey = (typeof series)[number]["key"];
 export function distance(value: number) {
   return (value / CURRENT_PE - 1) * 100;
 }
+
+import daily from "./daily.json" with {type:"json"};
+export const dailyUpdated = new Date(daily.updated).toLocaleString("zh-CN", {timeZone:"Asia/Shanghai", hour12:false});
+const byMonth = new Map(chartData.map(p => [p.date.slice(0,7), p]));
+export const dailyData: DataPoint[] = (daily.rows as [string,number][]).map(([date,pe]) => ({
+  ...(byMonth.get(date.slice(0,7)) ?? current),
+  date, timestamp: Date.parse(date), pe
+}));

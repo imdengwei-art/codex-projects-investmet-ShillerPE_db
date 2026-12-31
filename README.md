@@ -56,3 +56,7 @@ https://imdengwei-art.github.io/codex-projects-investmet-ShillerPE_db/
 `src/cape.json` 保存 1881 年起 Shiller PE10 月度倍数，`src/data.ts` 计算指标，`src/main.tsx` 和 `styles.css` 展示 1990 年起的图表。上游最新月可能为暂定值。日期中的 01 代表所属月份。原始图片指标和示意插值程序完整保留在 `archive/reference.ts`，不进入生产计算。
 
 每周六北京时间 08:30 检查更新。手动更新、数据口径与检测规则见 [AUTOMATION.md](AUTOMATION.md)，Pages 前提、验收及回滚见 [DEPLOYMENT.md](DEPLOYMENT.md)。实际启用状态以 GitHub Actions 和 Settings → Pages 为准。
+
+## 日度和月度
+
+历史估值走势默认显示日度估算。标题右侧可切换到月度原值，时间范围、悬停、放大和 CSV 随之切换。顶部估值快照与参考指标保留月度口径。日度指交易日粒度，仍按每周六的计划更新。

@@ -1,4 +1,5 @@
 """Validate the Shiller monthly PE10 series before replacing the snapshot."""
+import daily
 import csv
 import datetime as dt
 import io
@@ -16,8 +17,8 @@ URLS = [
 ]
 
 
-def fetch():
-    for url in URLS:
+def fetch(urls=URLS):
+    for url in urls:
         response = subprocess.run([
             "curl", "-fsS", "--retry", "2", "--retry-all-errors", "--max-time", "30",
             "-H", "Accept: application/vnd.github.raw+json", url
@@ -25,7 +26,7 @@ def fetch():
         if not response.returncode:
             return response.stdout, url
         print(f"下载失败 {url} curl {response.returncode}", file=sys.stderr)
-    raise RuntimeError("主备通道均无法获取 PE10")
+    raise RuntimeError("主备通道均无法获取数据")
 
 
 def validate(rows, now):
@@ -81,11 +82,20 @@ def report(message):
 def main():
     now = dt.datetime.now(dt.timezone.utc)
     old = json.loads(FILE.read_text())["rows"]
+    history = json.loads(daily.FILE.read_text())["rows"]
+    daily.validate_daily(history, now.date())
     if "--check" in sys.argv:
         validate(old, now)
         return
     raw, url = fetch()
     rows, changes = compare(raw, old, now)
+    prices, channel = fetch(daily.URLS)
+    days, revised = daily.estimate(raw, json.loads(prices), now, history)
+    if days != history:
+        tmp = daily.FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(dict(updated=now.isoformat(timespec="seconds"), source=channel, rows=days)).replace("], [", "],\n[") + "\n")
+        tmp.replace(daily.FILE)
+    report(f"日度估算截至 {days[-1][0]} · 新增 {len(days)-len(history)} · 修正 {revised}")
     added = len(rows) - len(old)
     if added or changes:
         snapshot = dict(updated=now.isoformat(timespec="seconds"), source=url, rows=rows)

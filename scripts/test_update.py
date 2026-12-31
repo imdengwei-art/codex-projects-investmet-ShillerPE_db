@@ -25,3 +25,15 @@ class Checks(unittest.TestCase):
                        *[rows[:-1] + [[rows[-1][0], v]] for v in ("", "nan", -1, 999, rows[-1][1]*1.2)]]:
             with self.subTest(last=series[-1]), self.assertRaises(ValueError):
                 run(series)
+
+
+class DailyChecks(unittest.TestCase):
+    def test_dates_and_values(self):
+        import daily
+        series = json.loads(daily.FILE.read_text())["rows"]
+        end = dt.date.fromisoformat(series[-1][0])
+        daily.validate_daily(series, end)
+        for invalid in (series[1:], series + series[-1:], series[:-1] + [[series[-1][0], 0]],
+                        series[:1] + series[12:]):
+            with self.assertRaises(ValueError):
+                daily.validate_daily(invalid, end)

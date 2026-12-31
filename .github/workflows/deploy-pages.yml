@@ -32,7 +32,7 @@ jobs:
         run: python3 scripts/update.py
       - id: delta
         run: |
-          if git diff --quiet -- src/cape.json; then
+          if git diff --quiet -- src/cape.json src/daily.json; then
             echo changed=false >> "$GITHUB_OUTPUT"
           else
             echo changed=true >> "$GITHUB_OUTPUT"
@@ -51,7 +51,9 @@ jobs:
         if: steps.delta.outputs.changed == 'true'
         with:
           name: validated
-          path: src/cape.json
+          path: |
+            src/cape.json
+            src/daily.json
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
@@ -78,8 +80,8 @@ jobs:
           python3 scripts/update.py --check
           git config user.name github-actions[bot]
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add -- src/cape.json
-          git commit -m "Refresh validated monthly Shiller PE10"
+          git add -- src/cape.json src/daily.json
+          git commit -m "Refresh validated Shiller PE10 and daily estimates"
           git push origin HEAD:main
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - if: always()
