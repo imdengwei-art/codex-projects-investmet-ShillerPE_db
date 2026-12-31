@@ -68,13 +68,24 @@ def complete_sessions(archive, sessions, fetch):
     start = dt.datetime.fromisoformat(last).replace(tzinfo=zone)
     stop = dt.datetime.fromisoformat(sessions[-1]).replace(tzinfo=zone) + dt.timedelta(days=1)
     query = f"period1={int(start.timestamp())}&period2={int(stop.timestamp())}&interval=1d"
-    raw, url = fetch([f"https://query{i}.finance.yahoo.com/v8/finance/chart/%5EGSPC?{query}"
-                      for i in (1, 2)])
-    data = json.loads(raw)["chart"]["result"][0]
-    if data["meta"]["symbol"] != "^GSPC" or data["meta"]["exchangeTimezoneName"] != zone.key:
-        raise ValueError("增量行情标的或时区不符")
-    closes = data["indicators"]["quote"][0]["close"]
-    days = [dt.datetime.fromtimestamp(t, zone).date().isoformat() for t in data["timestamp"]]
+    try:
+        raw, url = fetch([f"https://query{i}.finance.yahoo.com/v8/finance/chart/%5EGSPC?{query}"
+                          for i in (1, 2)])
+    except RuntimeError:
+        raw, url = fetch(["https://fred.stlouisfed.org/graph/fredgraph.csv?id=SP500"])
+        records = csv.DictReader(raw.splitlines())
+        if records.fieldnames != ["observation_date", "SP500"]:
+            raise ValueError("FRED 标普 500 日线字段不匹配")
+        points = [(r["observation_date"], float(r["SP500"])) for r in records
+                  if last <= r["observation_date"] <= sessions[-1] and r["SP500"] not in ("", ".")]
+        days = [d for d, _ in points]
+        closes = [v for _, v in points]
+    else:
+        data = json.loads(raw)["chart"]["result"][0]
+        if data["meta"]["symbol"] != "^GSPC" or data["meta"]["exchangeTimezoneName"] != zone.key:
+            raise ValueError("增量行情标的或时区不符")
+        closes = data["indicators"]["quote"][0]["close"]
+        days = [dt.datetime.fromtimestamp(t, zone).date().isoformat() for t in data["timestamp"]]
     if days != sessions[sessions.index(last):] or len(days) != len(closes):
         raise ValueError("日线尚未覆盖目标交易日或存在缺口")
     if not abs(closes[0] - archive["points"][-1]["value"]) <= .01:

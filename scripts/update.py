@@ -19,13 +19,14 @@ URLS = [
 
 def fetch(urls=URLS):
     for url in urls:
+        headers = ["-H", "Accept: application/vnd.github.raw+json"] if url.startswith("https://api.github.com/") else []
         response = subprocess.run([
             "curl", "-fsS", "--retry", "2", "--retry-all-errors", "--max-time", "30",
-            "-A", "Mozilla/5.0", "-H", "Accept: application/vnd.github.raw+json", url
+            "-A", "Mozilla/5.0", *headers, url
         ], capture_output=True, text=True)
         if not response.returncode:
             return response.stdout, url
-        print(f"下载失败 {url} curl {response.returncode}", file=sys.stderr)
+        print(f"::warning::下载失败 {url.split('/')[2]} curl {response.returncode}")
     raise RuntimeError("主备通道均无法获取数据")
 
 
@@ -94,7 +95,7 @@ def main():
     sessions = os.environ.get("NYSE_SESSIONS", "").split(",") if os.getenv("NYSE_SESSIONS") else []
     extra = daily.complete_sessions(archive, sessions, fetch)
     if extra:
-        report(f"同源补取 ^GSPC 收盘价至 {sessions[-1]}")
+        report(f"通过 {extra.split('/')[2]} 补取标普 500 收盘价至 {sessions[-1]}")
     days, revised = daily.estimate(raw, archive, now, history)
     if days != history:
         tmp = daily.FILE.with_suffix(".tmp")
@@ -116,5 +117,6 @@ if __name__ == "__main__":
     try:
         main()
     except Exception as error:
+        print(f"::error::{type(error).__name__} {str(error).splitlines()[0][:160]}")
         report(f"PE10 失败，未写入新增或修正数据。{error}")
         raise
