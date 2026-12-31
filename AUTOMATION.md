@@ -15,3 +15,7 @@ PE10 为实际价格相对过去十年平均实际盈利的倍数，直接使用
 scripts/daily.py 读取[公开标普 500 日线](https://github.com/imdengwei-art/codex-projects-investment-drawdown_db/blob/gh-pages/data/history/sp500.json)（Yahoo Finance ^GSPC，日收盘点数）。用 Shiller 月度 SP500 除以当月 PE10 得出隐含盈利基准。每日收盘价除以该基准，保留两位小数。若交易日已进入尚未发布月报的新月份，暂用最近月的基准。历史估算随月报修订，不能视为当时已知的官方日度值。均值与低点参考线始终取自月度序列。
 
 每周六和手动运行时同步核对日线标的、价格单位、日期及涨跌，不为休市日生成数据。收盘行情超过 14 天未更新、相邻日期超过 7 天、单日估值变动超过 25%、历史日期丢失、历史单点修订超过 10% 或超过 1500 项修订都会阻止发布。两份 JSON 一起校验、提交及恢复。日线依赖上游公开归档更新。
+
+## 任务链接
+
+每次 main 工作流结束时，“看板链接与更新结果”在 Actions Summary 中给出运行结果、[看板](https://imdengwei-art.github.io/codex-projects-investmet-ShillerPE_db/)和本次运行链接。暂无新增也会报告。此步骤无写权限，不对外发送通知。若整个任务在排队时被取消，摘要可能不会执行。

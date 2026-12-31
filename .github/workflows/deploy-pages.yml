@@ -126,3 +126,41 @@ jobs:
           npm test || (sleep 30 && npm test)
       - if: always()
         run: echo 'Pages 发布及在线验收 ${{ job.status }} · 发布步骤 ${{ steps.deployment.outcome }} · 详见运行日志' >> "$GITHUB_STEP_SUMMARY"
+
+  report:
+    name: 看板链接与更新结果
+    needs: [build, save, deploy]
+    if: always() && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions: {}
+    steps:
+      - name: 写入任务摘要
+        env:
+          BUILD: ${{ needs.build.result }}
+          SAVE: ${{ needs.save.result }}
+          DEPLOY: ${{ needs.deploy.result }}
+          CHANGED: ${{ needs.build.outputs.changed }}
+        run: |
+          dashboard="https://$GITHUB_REPOSITORY_OWNER.github.io/${GITHUB_REPOSITORY#*/}/"
+          run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
+          if [[ "$BUILD $SAVE $DEPLOY" == *cancelled* ]]; then
+            result="任务已取消"
+          elif [[ "$BUILD" != success ]]; then
+            result="数据检查或构建失败"
+          elif [[ "$SAVE" == failure ]]; then
+            result="数据提交失败"
+          elif [[ "$DEPLOY" != success ]]; then
+            result="发布或线上验收未通过"
+          elif [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            result="看板发布完成"
+          elif [[ "$CHANGED" == true ]]; then
+            result="数据已更新，线上验收通过"
+          else
+            result="更新检查完成，暂无新增或修正"
+          fi
+          {
+            echo "### 席勒市盈率 · $result"
+            echo
+            echo "[打开看板]($dashboard) · [查看本次运行]($run)"
+          } | tee "$GITHUB_STEP_SUMMARY"
